@@ -160,6 +160,18 @@ export async function migrateInstallation(pool: Pool, provider: Provider) {
         "INSERT INTO installation_migrations(name) VALUES('003_authentication_providers')",
       );
     }
+    if (
+      !(await client.query("SELECT 1 FROM installation_migrations WHERE name='004_mcp_clients'"))
+        .rowCount
+    ) {
+      await client.query(
+        await readFile(
+          new URL('../installation-migrations/004_mcp_clients.sql', import.meta.url),
+          'utf8',
+        ),
+      );
+      await client.query("INSERT INTO installation_migrations(name) VALUES('004_mcp_clients')");
+    }
     if (freshInstallation)
       await client.query('INSERT INTO installation_config(auth_provider) VALUES($1)', [provider]);
     const config = (await client.query('SELECT auth_provider FROM installation_config')).rows[0];
@@ -272,8 +284,7 @@ export class Installation {
     if (!user.rowCount) throw new StorypaneError('unauthenticated', 'Your session has expired');
     await authentication.assertSession(actor);
   }
-  async authAttempt(subject: string) {
-    const key = `storypane:${hashToken(subject)}`;
+  private async countAttempt(key: string) {
     const now = Date.now();
     const result = await this.pool.query(
       `INSERT INTO "rateLimit"(id,key,count,"lastRequest") VALUES($1,$1,1,$2)
@@ -281,7 +292,13 @@ export class Installation {
       "lastRequest"=CASE WHEN "rateLimit"."lastRequest"<$2-60000 THEN $2 ELSE "rateLimit"."lastRequest" END RETURNING count`,
       [key, now],
     );
-    if (result.rows[0].count > 10)
+    return Number(result.rows[0].count);
+  }
+  async allowMcpRequest(subject: string, limit: number) {
+    return (await this.countAttempt(`storypane:mcp:${hashToken(subject)}`)) <= limit;
+  }
+  async authAttempt(subject: string) {
+    if ((await this.countAttempt(`storypane:${hashToken(subject)}`)) > 10)
       throw new StorypaneError(
         'unavailable',
         'Too many authentication attempts. Retry in a minute.',

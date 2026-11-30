@@ -23,3 +23,23 @@ export const managementTokenInputSchema = z
       .refine((items) => new Set(items).size === items.length, 'Duplicate permission'),
   })
   .strict();
+
+export const mcpScopeLabels = {
+  read: 'Read content and configuration',
+  'content:edit': 'Create, edit and delete content',
+  'content:publish': 'Publish and unpublish content',
+  'assets:write': 'Upload, change and delete assets',
+  'schemas:write': 'Change schemas and stage migrations',
+  'datasources:write': 'Change and delete datasources',
+  'settings:write': 'Change space settings',
+  admin: 'Administer this space, including members and credentials',
+} satisfies Record<ManagementScope, string>;
+
+export type McpConnection = {
+  id: string;
+  clientName: string;
+  userName: string;
+  scopes: ManagementScope[];
+  createdAt: string;
+  lastUsedAt: string | null;
+};

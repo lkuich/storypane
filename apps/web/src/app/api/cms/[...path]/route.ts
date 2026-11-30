@@ -1,41 +1,59 @@
 import { env, openCache } from '#platform';
-import { StorypaneError, definitionSaveSchema, parseInput } from '@storypane/core';
+import { StorypaneError, definitionSaveSchema, parseInput, type Actor } from '@storypane/core';
 import { emailInvitation } from '@storypane/db/local-auth';
 import { handleAssets, handlePublicMedia, copySchemaAsset } from '@storypane/assets';
 import { schemaStatus, transferSchema } from '@storypane/db';
 import { authenticate, createServices, requestedSpace } from '../../../../lib/context';
 import { assertOrigin, errorResponse, jsonResponse, readJson } from '../../../../lib/http';
 
-async function handle(request: Request, route: { params: Promise<{ path: string[] }> }) {
-  const services = createServices();
+type Route = { params: Promise<{ path: string[] }> };
+
+export async function dispatchCMS(
+  request: Request,
+  route: Route,
+  mcp?: { actor: Actor; services: ReturnType<typeof createServices>; readOnly: boolean },
+) {
+  const services = mcp?.services ?? createServices();
   try {
     const { path } = await route.params;
     const authorization = request.headers.get('authorization');
     const managementToken = authorization?.match(/^Bearer (sm_[\w-]+)$/)?.[1];
+    const automation = Boolean(managementToken || mcp);
     if (managementToken) await services.selectSpace(requestedSpace(request));
-    const authenticated = managementToken ? null : await authenticate(request, services);
     const actor =
-      authenticated?.actor ??
-      (await services.store.authenticateManagement(
-        managementToken!,
-        request.headers.get('x-storypane-space-id') ??
-          new URL(request.url).searchParams.get('space') ??
-          '',
-        path[0],
-      ));
+      mcp?.actor ??
+      (managementToken
+        ? await services.store.authenticateManagement(
+            managementToken,
+            requestedSpace(request),
+            path[0],
+          )
+        : (await authenticate(request, services)).actor);
     const method = request.method;
     const isWebSocket = request.headers.get('upgrade')?.toLowerCase() === 'websocket';
-    if (!managementToken && (!['GET', 'HEAD'].includes(method) || isWebSocket))
+    if (!automation && (!['GET', 'HEAD'].includes(method) || isWebSocket))
       assertOrigin(request, env.APP_URL);
     const [resource, id, child, localeId, action, targetId] = path;
     const store = services.store;
-    if (managementToken) {
+    if (automation) {
       await store.assertActor(actor);
       if (path.includes('leases') || path.includes('preview') || path[0] === 'presence') {
         throw new StorypaneError(
           'forbidden',
           'Browser editing sessions are not available to management tokens',
         );
+      }
+    }
+    if (mcp && !['GET', 'HEAD'].includes(method)) {
+      if (mcp.readOnly)
+        throw new StorypaneError('forbidden', 'Management token does not allow this action');
+      await store.useMcp(actor, { method, resource });
+    }
+    if (!automation && resource === 'mcp-connections') {
+      if (method === 'GET' && !id) return jsonResponse(await store.listMcpConnections(actor));
+      if (method === 'DELETE' && id && !child) {
+        await store.revokeMcp(actor, id);
+        return jsonResponse({ ok: true });
       }
     }
     if (resource === 'teams' && !child) {
@@ -141,14 +159,14 @@ async function handle(request: Request, route: { params: Promise<{ path: string[
         services.authentication,
       );
       try {
-        const productionActor = managementToken
+        const productionActor = automation
           ? await production.store.authenticateManagement(
               request.headers.get('x-storypane-production-token') ?? '',
               space.productionSpaceId,
               'migrations',
             )
           : { ...actor, spaceId: space.productionSpaceId, role: '' };
-        if (!managementToken) await services.installation.syncProfile(production.db, actor.userId);
+        if (!automation) await services.installation.syncProfile(production.db, actor.userId);
         if (id === 'environment')
           return jsonResponse(await schemaStatus(store, actor, production.store, productionActor));
         const input = (await readJson(request)) as Record<string, unknown>;
@@ -664,8 +682,12 @@ async function handle(request: Request, route: { params: Promise<{ path: string[
     }
     return errorResponse(error);
   } finally {
-    await services.close();
+    if (!mcp) await services.close();
   }
+}
+
+function handle(request: Request, route: Route) {
+  return dispatchCMS(request, route);
 }
 
 export {

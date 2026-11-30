@@ -341,6 +341,9 @@ importers:
       '@storypane/runtime-node':
         specifier: workspace:*
         version: link:../../packages/runtime-node
+      '@storypane/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
       '@storypane/ui':
         specifier: workspace:*
         version: link:../../packages/ui

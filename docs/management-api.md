@@ -373,6 +373,60 @@ Personal defaults are saved by signed-in users through CMS settings; management
 tokens cannot change them. Delivery-token preview sessions use the space default
 unless an explicit `previewId` is supplied.
 
+## Remote MCP for Claude
+
+The CMS serves Streamable HTTP at `https://your-cms.example/mcp`. It exposes
+the same two tools as the stdio adapter below. Each person signs in to Storypane,
+selects one space they can access, and grants read access. Additional permissions
+are individually opt-in. Every call uses the intersection of the grant and the
+person’s current role and content restrictions in that space.
+
+Set these variables on the combined CMS service. Use its configured
+`STORYPANE_APP_URL` as the exact public HTTPS origin. Behind a reverse proxy,
+enable vinext’s `VINEXT_TRUST_PROXY=1` only when the proxy overwrites
+`X-Forwarded-Proto` and clients cannot reach the app directly.
+
+| Variable                              | Purpose                                                                                                                                  |
+| ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `STORYPANE_MCP_REDIRECT_URIS`         | Comma-separated exact OAuth callback URLs. Unset or empty prevents new connections. HTTPS is required except for local loopback testing. |
+| `STORYPANE_MCP_ACCESS_TOKEN_SECONDS`  | Defaults to 900 seconds (15 minutes), up to 3,600 seconds.                                                                               |
+| `STORYPANE_MCP_REFRESH_TOKEN_SECONDS` | Defaults to 2,592,000 seconds (30 days) from the first exchange, up to 7,776,000 seconds.                                                |
+
+OAuth clients discover the resource at `/.well-known/oauth-protected-resource/mcp`
+and the authorization server at `/.well-known/oauth-authorization-server`.
+Authorization codes expire after five minutes and require S256 PKCE. Refreshing
+rotates both tokens. Reuse of a consumed refresh token revokes the connection.
+The CMS accepts access tokens in the `Authorization: Bearer` header and limits
+authenticated MCP requests to 120 per user per minute across their connections.
+
+1. Confirm Claude’s current callback URL and add it to the redirect allowlist.
+   Use the exact URL from the
+   [Claude custom connector instructions](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp).
+2. In Claude, a Team or Enterprise owner opens **Organization settings →
+   Connectors → Add → Custom → Web** and enters the CMS URL ending in `/mcp`.
+   Choose **Sign in now** and **Register automatically** for OAuth.
+3. Each team member opens **Customize → Connectors**, selects **Connect**, then
+   signs in to Storypane and reviews the space and permissions on the consent
+   screen.
+4. Open **Space settings → API & preview → MCP connections** in Storypane to
+   see the account, permissions, creation time and last use. Members can revoke
+   their own connections. Space admins can revoke any connection in that space.
+   The next request with a revoked token receives a 401.
+
+The installation migration adds client registrations. The space migration adds
+grants, refresh token history and audit events for grants, refreshes, revocations,
+and management write attempts. Apply upgrades with the transactional migration
+runner in the [installation guide](self-hosting.md#operator-commands). Configure
+ingress and request logging to omit credentials, OAuth query strings and request
+bodies.
+
+For local testing, use a disposable installation on loopback. Add your local MCP
+client’s exact loopback callback to the allowlist, start the CMS, and connect an
+OAuth-capable MCP client to `http://127.0.0.1:3130/mcp` (or the configured
+loopback origin). Sign in and grant read access, then call `storypane_read` with
+`{"path":"/stories?limit=2"}`. A `storypane_write` call returns a forbidden tool
+error. Revoke the connection in Space settings and try the read again.
+
 ## MCP adapter
 
 `storypane mcp` runs a stdio MCP server using the same management client and API.

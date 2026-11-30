@@ -29,9 +29,10 @@ export async function managementRequest(
   request: Request,
   path: string[],
   handle: Handler,
+  mcpSpaceId?: string,
 ): Promise<Response> {
   try {
-    if (!/^Bearer sm_[\w-]{43}$/.test(request.headers.get('authorization') ?? '')) {
+    if (!mcpSpaceId && !/^Bearer sm_[\w-]{43}$/.test(request.headers.get('authorization') ?? '')) {
       throw new StorypaneError('unauthenticated', 'A management bearer token is required');
     }
     const [prefix, spaceId, resource, ...rest] = path;
@@ -43,6 +44,8 @@ export async function managementRequest(
     ) {
       throw new StorypaneError('not_found', 'Use /api/management/v1/spaces/{spaceId}/{resource}');
     }
+    if (mcpSpaceId && mcpSpaceId !== spaceId)
+      throw new StorypaneError('forbidden', 'Request space mismatch');
     const url = new URL(request.url);
     const offset = Number(url.searchParams.get('offset') ?? 0);
     const limit = Number(url.searchParams.get('limit') ?? 100);

@@ -22,7 +22,36 @@ export default defineConfig({
     },
     vinext({
       appDir: new URL('./src', import.meta.url).pathname,
-      nextConfig: { output: 'standalone' },
+      nextConfig: {
+        output: 'standalone',
+        headers: () => [
+          {
+            source: '/',
+            has: [{ type: 'query', key: 'mcp_authorize' }],
+            headers: [
+              { key: 'Content-Security-Policy', value: "frame-ancestors 'none'" },
+              { key: 'Referrer-Policy', value: 'no-referrer' },
+            ],
+          },
+        ],
+        // The App Router scanner skips dot-prefixed directories.
+        async rewrites() {
+          return [
+            {
+              source: '/.well-known/oauth-authorization-server',
+              destination: '/oauth/mcp/metadata/authorization',
+            },
+            {
+              source: '/.well-known/oauth-protected-resource',
+              destination: '/oauth/mcp/metadata/resource',
+            },
+            {
+              source: '/.well-known/oauth-protected-resource/mcp',
+              destination: '/oauth/mcp/metadata/resource',
+            },
+          ];
+        },
+      },
     }),
   ],
   environments: Object.fromEntries(

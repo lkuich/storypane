@@ -57,6 +57,7 @@ export async function migrate(
       '039_draft_releases',
       '040_root_replacements',
       '041_block_visibility',
+      '042_mcp_grants',
     ]) {
       if (included && !included.has(name)) continue;
       if (

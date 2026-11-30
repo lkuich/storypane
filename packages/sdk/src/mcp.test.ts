@@ -1,9 +1,11 @@
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
-import { Client } from '@modelcontextprotocol/client';
+import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { expect, it } from 'vitest';
+import { createManagementClient } from './management.js';
+import { handleStorypaneMcp } from './mcp.js';
 
 it('serves MCP over stdio with fixed credentials, scoped paths and API errors', async () => {
   const requests: Array<{ path: string; method: string; token?: string }> = [];
@@ -29,6 +31,7 @@ it('serves MCP over stdio with fixed credentials, scoped paths and API errors', 
     stderr: 'pipe',
   });
   const client = new Client({ name: 'storypane-test', version: '1' });
+  const remote = new Client({ name: 'storypane-test', version: '1' });
   try {
     await client.connect(transport);
     const { version } = JSON.parse(
@@ -68,8 +71,34 @@ it('serves MCP over stdio with fixed credentials, scoped paths and API errors', 
       expect(JSON.stringify(invalid)).not.toContain('private-token');
     }
     expect(requests).toHaveLength(count);
+
+    const api = createManagementClient({
+      url: `http://127.0.0.1:${address.port}`,
+      spaceId: 'space-a',
+      token: 'private-token',
+    });
+    await remote.connect(
+      new StreamableHTTPClientTransport(new URL('http://localhost/mcp'), {
+        fetch: (url, init) => handleStorypaneMcp(new Request(url, init), version, api),
+      }),
+    );
+    expect(await remote.listTools()).toEqual(tools);
+    expect(
+      await remote.callTool({ name: 'storypane_read', arguments: { path: '/stories?limit=2' } }),
+    ).toEqual(read);
+    expect(
+      await remote.callTool({
+        name: 'storypane_write',
+        arguments: { path: '/folders', method: 'POST', body: { name: 'Example' } },
+      }),
+    ).toEqual(denied);
+    expect(
+      await remote.callTool({ name: 'storypane_read', arguments: { path: '//other.test/' } }),
+    ).toEqual(
+      await client.callTool({ name: 'storypane_read', arguments: { path: '//other.test/' } }),
+    );
   } finally {
-    await client.close();
+    await Promise.all([client.close(), remote.close()]);
     await new Promise<void>((resolve) => http.close(() => resolve()));
   }
 }, 15000);

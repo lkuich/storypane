@@ -18,6 +18,7 @@ import { Button, ErrorNotice, Loading, Modal } from '@storypane/ui';
 import { api, errorMessage, jsonRequest, requestJson } from '../editor/api';
 import type { RegisterGuard } from '../editor/navigation';
 import './spaces.css';
+import { McpConnections } from './mcp-connections';
 import { ManagementSettings } from './management-settings';
 import { DeliverySettings } from './delivery-settings';
 import { LocaleSettings } from './locale-settings';
@@ -501,6 +502,7 @@ export function SpaceSettings({
                 onBusy={setDeliveryBusy}
               />
               {space.role === 'admin' && <ManagementSettings onBusy={setManagementBusy} />}
+              {activeSection === 'delivery' && <McpConnections key={space.id} spaceId={space.id} />}
             </div>
             <div
               id="settings-webhooks"

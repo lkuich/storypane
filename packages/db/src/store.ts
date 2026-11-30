@@ -1,3 +1,5 @@
+import { auditMcp, exchangeMcp, mcpSecret, type McpConsent, type McpExchange } from './mcp.js';
+import type { ManagementScope, McpConnection } from '@storypane/core';
 import { localeSourceReview, applyLocaleSource, type LocaleSourceState } from './locale-source.js';
 import * as reviews from './reviews.js';
 import { teamInputSchema, discussionInputSchema, discussionActionSchema } from '@storypane/core';
@@ -393,7 +395,9 @@ export class StorypaneStore {
       await this.options.authorizeIdentity?.(actor.userId);
       const token = (
         await client.query(
-          'SELECT capability,scopes FROM schema_management_tokens WHERE id=$1 AND space_id=$2 AND user_id=$3 AND revoked_at IS NULL',
+          actor.sessionId.startsWith('mcp:')
+            ? 'SELECT scopes FROM mcp_grants WHERE id=$1 AND space_id=$2 AND user_id=$3 AND revoked_at IS NULL AND access_expires_at>clock_timestamp()'
+            : 'SELECT capability,scopes FROM schema_management_tokens WHERE id=$1 AND space_id=$2 AND user_id=$3 AND revoked_at IS NULL',
           [actor.managementTokenId, actor.spaceId, actor.userId],
         )
       ).rows[0];
@@ -2836,6 +2840,145 @@ export class StorypaneStore {
       ).rows.map(migrationRow);
     });
   }
+  async grantMcp(actor: Actor, consent: McpConsent) {
+    if (actor.managementTokenId)
+      throw new StorypaneError('forbidden', 'Sign in to connect a client');
+    const { scopes } = parseInput(managementTokenInputSchema, {
+      name: consent.clientName,
+      scopes: consent.scopes,
+    });
+    return this.tx(actor, async (client) => {
+      const [space] = await spacesFor(client, actor.userId, actor.spaceId);
+      if (
+        !scopes.every((scope) =>
+          scope === 'admin'
+            ? space.role === 'admin'
+            : space.permissions.some(
+                (permission) => permission === (scope === 'read' ? 'content:read' : scope),
+              ),
+        )
+      )
+        throw new StorypaneError('forbidden', 'Your role does not allow the requested permissions');
+      const code = mcpSecret('code', actor.spaceId);
+      const { rows } = await client.query(
+        `INSERT INTO mcp_grants(space_id,user_id,client_id,client_name,redirect_uri,resource,scopes,challenge,code_hash,code_expires_at)
+         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,clock_timestamp()+interval '5 minutes') RETURNING id`,
+        [
+          actor.spaceId,
+          actor.userId,
+          consent.clientId,
+          consent.clientName,
+          consent.redirectUri,
+          consent.resource,
+          scopes,
+          consent.challenge,
+          tokenHash(code),
+        ],
+      );
+      await auditMcp(client, actor, rows[0].id, 'grant');
+      return code;
+    });
+  }
+
+  async exchangeMcp(input: McpExchange) {
+    if (this.options.spaceId !== input.credential.spaceId)
+      throw new StorypaneError('forbidden', 'Space database binding mismatch');
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const tokens = await exchangeMcp(client, input, async (userId) => {
+        await this.options.authorizeIdentity?.(userId);
+      });
+      await client.query('COMMIT');
+      return tokens;
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  async authenticateMcp(hash: string, spaceId: string, resource: string) {
+    if (this.options.spaceId !== spaceId)
+      throw new StorypaneError('forbidden', 'Space database binding mismatch');
+    const {
+      rows: [grant],
+    } = await this.pool.query(
+      `SELECT g.id,g.user_id,g.scopes,m.role FROM mcp_grants g
+       JOIN memberships m ON m.space_id=g.space_id AND m.user_id=g.user_id
+       WHERE g.space_id=$1 AND g.resource=$2 AND g.access_hash=$3 AND g.revoked_at IS NULL
+       AND g.access_expires_at>clock_timestamp()`,
+      [spaceId, resource, hash],
+    );
+    if (!grant) throw new StorypaneError('unauthenticated', 'Invalid or revoked MCP token');
+    const actor: Actor = {
+      userId: grant.user_id,
+      spaceId,
+      role: grant.role,
+      sessionId: `mcp:${grant.id}`,
+      managementTokenId: grant.id,
+    };
+    await this.assertActor(actor, 'content:read');
+    return { actor, scopes: grant.scopes as ManagementScope[] };
+  }
+
+  async useMcp(actor: Actor, write?: { method: string; resource: string }) {
+    const grantId = actor.managementTokenId;
+    if (!grantId || actor.sessionId !== `mcp:${grantId}`)
+      throw new StorypaneError('forbidden', 'An MCP grant is required');
+    await this.tx(
+      actor,
+      async (client) => {
+        await client.query('UPDATE mcp_grants SET last_used_at=clock_timestamp() WHERE id=$1', [
+          grantId,
+        ]);
+        if (write) await auditMcp(client, actor, grantId, 'write', write);
+      },
+      'content:read',
+    );
+  }
+
+  async listMcpConnections(actor: Actor): Promise<McpConnection[]> {
+    if (actor.managementTokenId)
+      throw new StorypaneError('forbidden', 'Sign in to manage connections');
+    return this.tx(actor, async (client) => {
+      const { rows } = await client.query(
+        `SELECT g.id,g.client_name,u.name,g.scopes,g.created_at,g.last_used_at FROM mcp_grants g
+         JOIN "user" u ON u.id=g.user_id
+         JOIN memberships m ON m.space_id=g.space_id AND m.user_id=$2
+         WHERE g.space_id=$1 AND (g.user_id=$2 OR m.role='admin')
+         AND g.revoked_at IS NULL AND GREATEST(g.access_expires_at,g.refresh_expires_at)>clock_timestamp()
+         ORDER BY g.created_at DESC`,
+        [actor.spaceId, actor.userId],
+      );
+      return rows.map((row) => ({
+        id: row.id,
+        clientName: row.client_name,
+        userName: row.name,
+        scopes: row.scopes,
+        createdAt: iso(row.created_at),
+        lastUsedAt: row.last_used_at ? iso(row.last_used_at) : null,
+      }));
+    });
+  }
+
+  async revokeMcp(actor: Actor, id: string) {
+    if (actor.managementTokenId)
+      throw new StorypaneError('forbidden', 'Sign in to manage connections');
+    parseInput(z.uuid(), id);
+    await this.tx(actor, async (client) => {
+      const result = await client.query(
+        `UPDATE mcp_grants g SET revoked_at=clock_timestamp()
+         FROM memberships m WHERE g.id=$1 AND g.space_id=$2 AND g.revoked_at IS NULL
+         AND m.space_id=g.space_id AND m.user_id=$3 AND (g.user_id=$3 OR m.role='admin')`,
+        [id, actor.spaceId, actor.userId],
+      );
+      if (!result.rowCount) throw new StorypaneError('not_found', 'MCP connection not found');
+      await auditMcp(client, actor, id, 'revoke');
+    });
+  }
+
   async authenticateManagement(
     token: string,
     spaceId: string,

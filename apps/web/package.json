@@ -15,6 +15,7 @@
     "@storypane/assets": "workspace:*",
     "@storypane/core": "workspace:*",
     "@storypane/db": "workspace:*",
+    "@storypane/sdk": "workspace:*",
     "@storypane/ui": "workspace:*",
     "@tiptap/pm": "latest",
     "@tiptap/react": "latest",

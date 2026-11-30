@@ -14,6 +14,7 @@ import { UploadProvider } from '../features/assets/upload';
 import { SpacesScreen } from '../features/spaces/spaces-screen';
 import { spaceUrl } from '../lib/space-url';
 import { ThemePicker } from './theme-picker';
+import { McpConsent } from './mcp-consent';
 import { WorkspaceError } from './workspace-error';
 import { RecommendedSetup } from './recommended-setup';
 
@@ -176,6 +177,12 @@ export function AuthenticatedApp({
     }
     return visiblePoll(loadSession, 20_000).stop;
   }, [isLoaded, isSignedIn, loadSession]);
+  const mcpQuery =
+    typeof window !== 'undefined'
+      ? new URLSearchParams(window.location.search).get('mcp_authorize')
+      : null;
+  if (session && isLoaded && isSignedIn && mcpQuery)
+    return <McpConsent query={mcpQuery} getToken={getToken} userEmail={session.user.email} />;
   // Clerk can become temporarily unloaded during an existing sign-in or a verification deep link.
   const signInInProgress =
     !session &&

@@ -29,6 +29,10 @@
       "types": "./dist/rich-text.d.ts",
       "import": "./dist/rich-text.js"
     },
+    "./mcp": {
+      "types": "./dist/mcp.d.ts",
+      "import": "./dist/mcp.js"
+    },
     "./management": {
       "types": "./dist/management.d.ts",
       "import": "./dist/management.js"

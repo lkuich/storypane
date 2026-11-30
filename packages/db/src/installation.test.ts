@@ -889,9 +889,15 @@ describe.skipIf(!url)('installation and actual PostgreSQL space isolation', () =
       await migrateInstallation(custom.pool, 'okta');
       await migrateInstallation(custom.pool, 'okta');
       expect(
-        (await custom.pool.query('SELECT count(*)::int AS count FROM installation_migrations'))
-          .rows[0].count,
-      ).toBe(3);
+        (
+          await custom.pool.query('SELECT name FROM installation_migrations ORDER BY name')
+        ).rows.map(({ name }) => name),
+      ).toEqual([
+        '001_installation',
+        '002_space_environments',
+        '003_authentication_providers',
+        '004_mcp_clients',
+      ]);
       await expect(migrateInstallation(custom.pool, 'local')).rejects.toThrow(
         'operator account migration',
       );
