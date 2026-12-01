@@ -263,9 +263,11 @@ export function OptionInput({
     value;
   return (
     <>
+      {/* Safari can focus an ancestor when a button is clicked. Keep that focus inside the picker. */}
       <div
         className="option-picker"
         ref={root}
+        tabIndex={open ? -1 : undefined}
         onBlur={(event) => {
           if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget as Node))
             setOpen(false);

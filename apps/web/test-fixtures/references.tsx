@@ -24,7 +24,7 @@ function Harness() {
   );
   const [publicationId, setPublicationId] = useState('');
   return (
-    <>
+    <main tabIndex={-1}>
       <button onClick={() => setPublicationId(crypto.randomUUID())}>Apply publication</button>
       <FieldInput
         blockKey="footer"
@@ -35,7 +35,7 @@ function Harness() {
         referenceRefreshKey={publicationId}
       />
       <output aria-label="Stored reference">{JSON.stringify(value)}</output>
-    </>
+    </main>
   );
 }
 createRoot(document.getElementById('root')!).render(<Harness />);

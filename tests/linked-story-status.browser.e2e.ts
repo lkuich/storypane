@@ -126,3 +126,40 @@ test('chooser opens above the selected rows and long story names fit the field',
     await expect(chooser).toBeFocused();
   }
 });
+
+test('selects stories by click and keyboard while keeping the chooser open', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  await page.route('**/api/cms/options', (route) => {
+    const { values, query } = route.request().postDataJSON();
+    const result = options(values ?? (query === 'About' ? ['about'] : []), 'published');
+    for (const item of result.items) {
+      if (item.value === 'about') item.label = 'About';
+    }
+    return route.fulfill({ json: result });
+  });
+  await page.goto('/references.html?space=fixture&locale=ca&type=options');
+  const chooser = page.getByRole('button', { name: 'Footer', exact: true });
+  await chooser.click();
+  const dialog = page.getByRole('dialog');
+  const search = dialog.getByRole('searchbox');
+  await search.fill('About');
+  const about = dialog.getByRole('button', { name: /^About/ });
+  await about.click();
+  const stored = page.getByLabel('Stored reference');
+  await expect(stored).toHaveText('["footer","navigation","about"]');
+  await expect(about).toHaveAttribute('aria-pressed', 'true');
+
+  await search.focus();
+  await search.press('ArrowDown');
+  await expect(about).toBeFocused();
+  await about.press('Enter');
+  await expect(stored).toHaveText('["footer","navigation"]');
+  await about.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(chooser).toBeFocused();
+
+  await chooser.press('Enter');
+  await expect(search).toBeFocused();
+  await page.getByRole('button', { name: 'Apply publication' }).click();
+  await expect(dialog).toBeHidden();
+});
