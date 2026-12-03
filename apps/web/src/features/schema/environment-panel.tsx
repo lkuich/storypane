@@ -74,9 +74,20 @@ export function EnvironmentPanel({
     [error, setError] = useState('');
   const [loadError, setLoadError] = useState('');
   const refreshStatus = useRef<() => Promise<void>>(async () => {});
+  // A status read waits behind a running transfer and would time out as a lost connection.
+  const transferring = useRef(false);
+  async function transfer<T>(path: string, body: unknown): Promise<T> {
+    transferring.current = true;
+    try {
+      return await api<T>(path, transferRequest(body));
+    } finally {
+      transferring.current = false;
+    }
+  }
   useEffect(() => {
     let stopped = false;
     const poll = visiblePoll(async () => {
+      if (transferring.current) return;
       try {
         const next = await api<SchemaStatus>('/migrations/environment');
         if (!stopped) {
@@ -103,10 +114,11 @@ export function EnvironmentPanel({
     setConfirmation('');
     try {
       setReview(
-        await api<SchemaTransferReview>(
-          '/migrations/transfer-review',
-          transferRequest({ id, action, resolutions: choices }),
-        ),
+        await transfer<SchemaTransferReview>('/migrations/transfer-review', {
+          id,
+          action,
+          resolutions: choices,
+        }),
       );
       setResolutions(choices);
     } catch (e) {
@@ -330,16 +342,13 @@ export function EnvironmentPanel({
                     setBusy(true);
                     setError('');
                     try {
-                      await api(
-                        '/migrations/transfer-apply',
-                        transferRequest({
-                          id: review.id,
-                          action: review.action,
-                          resolutions,
-                          reviewToken: review.token,
-                          ...(confirmation ? { confirmation } : {}),
-                        }),
-                      );
+                      await transfer('/migrations/transfer-apply', {
+                        id: review.id,
+                        action: review.action,
+                        resolutions,
+                        reviewToken: review.token,
+                        ...(confirmation ? { confirmation } : {}),
+                      });
                       setNotice(
                         review.action === 'sync'
                           ? 'Development space synced with production.'
