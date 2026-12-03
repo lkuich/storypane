@@ -14,6 +14,13 @@ import {
 import { EnvironmentBadge } from '../../components/environment-badge';
 import { api, errorMessage, jsonRequest } from '../editor/api';
 
+// A transfer replays every pending migration against the target space, which outlasts the default
+// 20 s request limit on a large schema (32 s for seven migrations of 750 blocks).
+const transferRequest = (body: unknown): RequestInit => ({
+  ...jsonRequest('POST', body),
+  signal: AbortSignal.timeout(300_000),
+});
+
 export function DependencySummary({ review }: { review: SchemaTransferReview }) {
   return (
     <div className="dependency-summary">
@@ -98,7 +105,7 @@ export function EnvironmentPanel({
       setReview(
         await api<SchemaTransferReview>(
           '/migrations/transfer-review',
-          jsonRequest('POST', { id, action, resolutions: choices }),
+          transferRequest({ id, action, resolutions: choices }),
         ),
       );
       setResolutions(choices);
@@ -325,7 +332,7 @@ export function EnvironmentPanel({
                     try {
                       await api(
                         '/migrations/transfer-apply',
-                        jsonRequest('POST', {
+                        transferRequest({
                           id: review.id,
                           action: review.action,
                           resolutions,
